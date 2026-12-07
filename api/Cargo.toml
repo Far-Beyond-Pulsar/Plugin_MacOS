@@ -1,0 +1,17 @@
+[package]
+name = "platform_macos_api"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+publish = false
+description = "What building with Apple's SDKs needs, for the plugins whose targets are Apple's."
+
+[dependencies]
+# The platform contract these implement.
+pulsar_platforms = { workspace = true }
+# The files of a bundle.
+engine_fs = { workspace = true }
+smol = { workspace = true }
+
+[lints]
+workspace = true

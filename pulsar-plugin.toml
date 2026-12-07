@@ -1,0 +1,18 @@
+# The `pulsar.platform_macos` plugin's descriptor. A project enables or disables it in its
+# Pulsar.toml (`[plugins]`); disabled, its targets are not checked and its
+# devices are not looked for. Its root crate carries this file
+# (`pulsar_plugins::installed!`).
+id = "pulsar.platform_macos"
+name = "macOS"
+description = "macOS as a build target: Xcode checks, app bundles, signing and notarisation"
+enabled_by_default = true
+provides = [
+  { id = "pulsar.platform_macos.api", kind = "api", members = ["platform_macos_api"], version = 1 },
+]
+requires = []
+
+# The plugin's root crate (the package in this directory): the one place it
+# registers everything it contributes. Build tooling only: a game never links
+# it.
+root = "platform_macos_plugin"
+editor_only = true
