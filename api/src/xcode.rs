@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use pulsar_platforms::{Requirement, TargetContext, rust_target, tool};
+use pulsar_platforms::{Requirement, TargetContext, std_target, tool};
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -31,5 +31,5 @@ pub fn requirements(context: &TargetContext<'_>) -> Vec<Requirement> {
             "Install Xcode from the App Store, then run `xcode-select --install`",
         ),
     };
-    vec![rust_target(context.platform, context.project_root), xcode]
+    vec![std_target(context.platform, context.project_root), xcode]
 }
