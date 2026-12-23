@@ -1,9 +1,10 @@
 //! Making an `.app` bundle of a finished build, for macOS and iOS: the
 //! program, the libraries it loads, its content and an `Info.plist`, signed.
 //!
-//! It runs Apple's tools (`install_name_tool`, `codesign`), so it needs the Mac
-//! the requirement checks already ask for.
+//! It runs Apple's tools (`otool`, `install_name_tool`, `codesign`), so it
+//! needs the Mac the requirement checks already ask for.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -72,9 +73,17 @@ pub async fn assemble(request: &PackageRequest, kind: &App<'_>) -> Result<Made, 
     virtual_fs::write_file(&path, plist.as_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))?;
     // The program and its libraries look for each other where they are.
-    for file in libraries.iter().chain([&program]) {
-        add_search_path(file).await?;
+    let bundled: BTreeSet<String> = libraries
+        .iter()
+        .filter_map(|file| file_name(file))
+        .collect();
+    for library in &libraries {
+        let own = file_name(library);
+        relink(library, own.as_deref(), &bundled).await?;
+        add_search_path(library).await?;
     }
+    relink(&program, None, &bundled).await?;
+    add_search_path(&program).await?;
     Ok(Made {
         app,
         program,
@@ -134,6 +143,55 @@ pub async fn run_within(program: &str, args: &[&str], limit: Duration) -> Result
         .map_err(|failure| failure.to_string())
 }
 
+fn file_name(path: &Path) -> Option<String> {
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
+/// Have `file` name the libraries of the bundle by where it looks for them.
+///
+/// rustc gives a library the path it was built at as its install name (unless
+/// `-C rpath` is set, which a game's build does not), and a program keeps that
+/// path for each library it loads: on another machine nothing is there.
+/// `own` is the file's name when it is a library, which renames it too.
+async fn relink(file: &Path, own: Option<&str>, bundled: &BTreeSet<String>) -> Result<(), String> {
+    let file = file.to_string_lossy().into_owned();
+    let listed = run("otool", &["-L", &file]).await?;
+    let changes = relink_arguments(&listed, own, bundled);
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut args: Vec<&str> = changes.iter().map(String::as_str).collect();
+    args.push(&file);
+    run("install_name_tool", &args).await.map(drop)
+}
+
+/// The `install_name_tool` options for a file `otool -L` listed as `listed`:
+/// none when it already names everything as it should.
+fn relink_arguments(listed: &str, own: Option<&str>, bundled: &BTreeSet<String>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(own) = own {
+        args.extend(["-id".to_owned(), format!("@rpath/{own}")]);
+    }
+    let mut seen = BTreeSet::new();
+    // Each library is a line of its own, indented, with its versions after it.
+    for line in listed
+        .lines()
+        .filter(|line| line.starts_with(char::is_whitespace))
+    {
+        let line = line.trim();
+        let path = line
+            .split_once(" (compatibility version")
+            .map_or(line, |(path, _)| path);
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let wanted = format!("@rpath/{name}");
+        if Some(name) == own || !bundled.contains(name) || path == wanted || !seen.insert(path) {
+            continue;
+        }
+        args.extend(["-change".to_owned(), path.to_owned(), wanted]);
+    }
+    args
+}
+
 async fn add_search_path(file: &Path) -> Result<(), String> {
     let file = file.to_string_lossy().into_owned();
     match run("install_name_tool", &["-add_rpath", "@loader_path", &file]).await {
@@ -154,8 +212,26 @@ pub fn identifier(name: &str) -> String {
     format!("com.pulsar.{part}")
 }
 
+/// A bundle's version is up to three numbers: a package's pre-release or build
+/// label is dropped.
+fn bundle_version(version: &str) -> String {
+    let numbers: Vec<&str> = version
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default()
+        .split('.')
+        .take_while(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+        .take(3)
+        .collect();
+    if numbers.is_empty() {
+        "1.0".to_owned()
+    } else {
+        numbers.join(".")
+    }
+}
+
 fn information_list(kind: &App<'_>, name: &str, version: &str) -> String {
-    let version = if version.is_empty() { "1.0" } else { version };
+    let version = bundle_version(version);
     let text = |text: &str| {
         text.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -166,8 +242,8 @@ fn information_list(kind: &App<'_>, name: &str, version: &str) -> String {
         ("CFBundleIdentifier", kind.identifier),
         ("CFBundleName", name),
         ("CFBundlePackageType", "APPL"),
-        ("CFBundleShortVersionString", version),
-        ("CFBundleVersion", version),
+        ("CFBundleShortVersionString", version.as_str()),
+        ("CFBundleVersion", version.as_str()),
     ]
     .iter()
     .map(|(key, value)| format!("\t<key>{key}</key>\n\t<string>{}</string>\n", text(value)))
@@ -204,6 +280,51 @@ mod tests {
         assert!(
             list.contains("<string>com.pulsar.my-game</string>"),
             "{list}"
+        );
+    }
+
+    #[test]
+    fn a_bundle_version_is_numbers_only() {
+        assert_eq!(bundle_version("1.2.3"), "1.2.3");
+        assert_eq!(bundle_version("0.1.0-alpha.2+build"), "0.1.0");
+        assert_eq!(bundle_version(""), "1.0");
+        assert_eq!(bundle_version("next"), "1.0");
+    }
+
+    #[test]
+    fn the_information_list_escapes_what_it_holds() {
+        let app = App {
+            layout: Layout {
+                programs: "",
+                content: "",
+                information: "",
+            },
+            identifier: "a<b&c",
+            information: "",
+        };
+        let list = information_list(&app, "game", "1");
+        assert!(list.contains("<string>a&lt;b&amp;c</string>"), "{list}");
+    }
+
+    #[test]
+    fn libraries_named_where_they_were_built_are_named_where_they_are_bundled() {
+        let bundled: BTreeSet<String> =
+            ["libapi.dylib", "libstd-1.dylib"].map(str::to_owned).into();
+        let listed = "/app/libapi.dylib:\n\
+            \t/build of mine/deps/libapi.dylib (compatibility version 0.0.0, current version 0.0.0)\n\
+            \t@rpath/libstd-1.dylib (compatibility version 0.0.0, current version 0.0.0)\n\
+            \t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n";
+        assert_eq!(
+            relink_arguments(listed, Some("libapi.dylib"), &bundled),
+            ["-id", "@rpath/libapi.dylib"]
+        );
+        assert_eq!(
+            relink_arguments(listed, None, &bundled),
+            [
+                "-change",
+                "/build of mine/deps/libapi.dylib",
+                "@rpath/libapi.dylib"
+            ]
         );
     }
 }
