@@ -25,5 +25,9 @@ engine_fs = { workspace = true }
 engine_state = { workspace = true }
 pulsar_settings = { workspace = true }
 
+[dev-dependencies]
+smol = { workspace = true }
+tempfile = { workspace = true }
+
 [lints]
 workspace = true

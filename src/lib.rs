@@ -23,13 +23,19 @@ const ENTRY: pulsar_platforms::entry::Entry = pulsar_platforms::entry::Entry {
 
 /// An app keeps its content among its resources: a signature takes everything
 /// beside the program for code. The game is told where, before it looks.
-const CONTENT: &str = r#"    if std::env::var_os("PULSAR_CONTENT_DIR").is_none()
-        && let Ok(program) = std::env::current_exe()
-        && let Some(contents) = program.parent().and_then(std::path::Path::parent)
-        && contents.join("Resources/Content").is_dir()
-    {
-        // Nothing else runs yet.
-        unsafe { std::env::set_var("PULSAR_CONTENT_DIR", contents.join("Resources/Content")) };
+///
+/// The made package is edition 2021: no `let` chains here.
+const CONTENT: &str = r#"    if std::env::var_os("PULSAR_CONTENT_DIR").is_none() {
+        let content = std::env::current_exe().ok().and_then(|program| {
+            Some(program.parent()?.parent()?.join("Resources/Content"))
+        });
+        if let Some(content) = content.filter(|content| content.is_dir()) {
+            // Nothing else runs yet.
+            #[allow(unused_unsafe)]
+            unsafe {
+                std::env::set_var("PULSAR_CONTENT_DIR", content)
+            };
+        }
     }
 "#;
 
@@ -90,6 +96,31 @@ mod tests {
     fn it_handles_macos_and_nothing_else() {
         assert!(handles(TargetPlatform::MacOsAarch64));
         assert!(!handles(TargetPlatform::IosAarch64));
+    }
+
+    #[test]
+    fn what_the_entry_runs_first_compiles_in_the_made_packages_edition() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("main.rs");
+        let text = format!("fn main() {{\n{CONTENT}}}\n");
+        engine_fs::virtual_fs::write_file(&source, text.as_bytes()).unwrap();
+        let args = [
+            "--edition",
+            "2021",
+            "--crate-name",
+            "content",
+            "--emit=metadata",
+            "-Dwarnings",
+            "main.rs",
+        ];
+        let built = smol::block_on(pulsar_platforms::tool::run_in(
+            folder.path(),
+            "rustc",
+            &args,
+            std::time::Duration::from_secs(120),
+        ))
+        .unwrap();
+        assert!(built.success, "{}", built.stderr);
     }
 }
 
