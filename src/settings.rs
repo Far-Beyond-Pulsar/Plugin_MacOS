@@ -55,47 +55,46 @@ pub(crate) fn register(config: &'static ConfigManager) {
                 multiline: false,
             })
     };
-    let schema = NamespaceSchema::new("macOS", "How the game is packaged as a Mac app")
-        .setting(
-            BUNDLE_ID,
-            text(
-                "The app's bundle identifier. Empty: one made from the game's name",
-                "Bundle Identifier",
-                "App",
-                "com.studio.game",
-            ),
-        )
-        .setting(
-            IDENTITY,
-            text(
-                "The certificate that signs the app for other Macs \
-                 (`security find-identity -v -p codesigning`). Empty: it is signed for this \
-                 machine only",
-                "Signing Identity",
-                "Signing",
-                "Developer ID Application: name (team)",
-            ),
-        )
-        .setting(
-            ENTITLEMENTS,
-            text(
-                "An entitlements file the app is signed with, relative to the project. Empty: \
-                 none",
-                "Entitlements",
-                "Signing",
-                "signing/game.entitlements",
-            ),
-        )
-        .setting(
-            NOTARY_PROFILE,
-            text(
-                "The keychain profile Apple notarises the signed app with (made by \
-                 `xcrun notarytool store-credentials`). Empty: not notarised",
-                "Notarisation Profile",
-                "Signing",
-                "pulsar-notary",
-            ),
-        );
+    let schema = NamespaceSchema::new(
+        "macOS",
+        "How the game is packaged as a Mac app",
+    )
+    .setting(
+        BUNDLE_ID,
+        text(
+            "The app's bundle identifier. Empty: one made from the game's name",
+            "Bundle Identifier",
+            "App",
+            "com.studio.game",
+        ),
+    )
+    .setting(
+        IDENTITY,
+        text(
+            "The certificate that signs the app for other Macs (`security find-identity -v -p codesigning`). Empty: it is signed for this machine only",
+            "Signing Identity",
+            "Signing",
+            "Developer ID Application: name (team)",
+        ),
+    )
+    .setting(
+        ENTITLEMENTS,
+        text(
+            "An entitlements file the app is signed with, relative to the project. Empty: none",
+            "Entitlements",
+            "Signing",
+            "signing/game.entitlements",
+        ),
+    )
+    .setting(
+        NOTARY_PROFILE,
+        text(
+            "The keychain profile Apple notarises the signed app with (made by `xcrun notarytool store-credentials`). Empty: not notarised",
+            "Notarisation Profile",
+            "Signing",
+            "pulsar-notary",
+        ),
+    );
     let _ = config.register(NAMESPACE, OWNER, schema);
 }
 
