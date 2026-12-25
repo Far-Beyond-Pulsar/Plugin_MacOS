@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use engine_fs::virtual_fs;
 use platform_macos_api::bundle;
-use pulsar_platforms::PackageRequest;
+use pulsar_platforms::{DeviceUse, PackageRequest, device_uses};
 
 use crate::LAYOUT;
 use crate::settings::MacSettings;
@@ -38,9 +38,7 @@ pub(crate) async fn package(request: PackageRequest) -> Result<PathBuf, String> 
         },
     )
     .await?;
-    let entitlements = Some(settings.entitlements.as_str())
-        .filter(|path| !path.is_empty())
-        .map(|path| request.project_root.join(path));
+    let entitlements = entitlements(&request, &settings)?;
     // Changing a program's search paths voids its signature: sign what the app
     // holds, then the app, which signs its program and seals the rest.
     if settings.identity.is_empty() {
@@ -59,6 +57,51 @@ pub(crate) async fn package(request: PackageRequest) -> Result<PathBuf, String> 
         notarise(&made.app, &request.output_dir, &settings.notary_profile).await?;
     }
     Ok(made.app)
+}
+
+/// The file the app is signed with: the project's own, with what the hardened
+/// runtime keeps from the game otherwise.
+fn entitlements(
+    request: &PackageRequest,
+    settings: &MacSettings,
+) -> Result<Option<PathBuf>, String> {
+    let own = Some(settings.entitlements.as_str())
+        .filter(|path| !path.is_empty())
+        .map(|path| request.project_root.join(path));
+    let keys: Vec<&str> = device_uses(&request.project_root)
+        .into_keys()
+        .map(|used| match used {
+            DeviceUse::Microphone => "com.apple.security.device.audio-input",
+        })
+        .collect();
+    if keys.is_empty() {
+        return Ok(own);
+    }
+    let theirs = own.as_ref().map(|path| {
+        virtual_fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+    });
+    let file = request.output_dir.join("entitlements.plist");
+    let text = with_entitlements(theirs.transpose()?.as_deref().unwrap_or(NONE), &keys)
+        .ok_or("The Entitlements file of Project Settings, macOS is not an XML property list")?;
+    virtual_fs::write_file(&file, text.as_bytes())
+        .map_err(|error| format!("{}: {error}", file.display()))?;
+    Ok(Some(file))
+}
+
+const NONE: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \
+     \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+     <plist version=\"1.0\">\n<dict>\n</dict>\n</plist>\n";
+
+/// `list` with each of `keys` it says nothing of. `None`: it is no list.
+fn with_entitlements(list: &str, keys: &[&str]) -> Option<String> {
+    let end = list.rfind("</dict>")?;
+    let missing = keys
+        .iter()
+        .map(|key| format!("<key>{key}</key>"))
+        .filter(|key| !list.contains(key))
+        .map(|key| format!("\t{key}\n\t<true/>\n"));
+    let missing: String = missing.collect();
+    Some([&list[..end], &missing, &list[end..]].concat())
 }
 
 /// Have Apple notarise `app`, and staple the ticket to it so that a Mac without
@@ -86,4 +129,27 @@ async fn notarise(app: &Path, folder: &Path, profile: &str) -> Result<(), String
     }
     bundle::run("xcrun", &["stapler", "staple", &app]).await?;
     virtual_fs::delete_path(&archive).map_err(|error| format!("{}: {error}", archive.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_microphone_is_added_to_what_the_project_asks_for() {
+        let keys = ["com.apple.security.device.audio-input"];
+        let made = with_entitlements(NONE, &keys).unwrap();
+        let asked =
+            "<dict>\n\t<key>com.apple.security.device.audio-input</key>\n\t<true/>\n</dict>";
+        assert!(made.contains(asked), "{made}");
+        assert_eq!(
+            with_entitlements(&made, &keys).as_deref(),
+            Some(made.as_str())
+        );
+        let own = "<plist><dict><key>a</key><dict/><true/></dict></plist>";
+        let made = with_entitlements(own, &keys).unwrap();
+        assert!(made.starts_with("<plist><dict><key>a</key>"), "{made}");
+        assert!(made.ends_with("<true/>\n</dict></plist>"), "{made}");
+        assert_eq!(with_entitlements("bplist00", &keys), None);
+    }
 }
