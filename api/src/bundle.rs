@@ -4,13 +4,13 @@
 //! It runs Apple's tools (`otool`, `install_name_tool`, `codesign`), so it
 //! needs the Mac the requirement checks already ask for.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use engine_fs::virtual_fs;
 use pulsar_platforms::folder::{self, Naming, Program};
-use pulsar_platforms::{PackageRequest, tool};
+use pulsar_platforms::{DeviceUse, PackageRequest, device_uses, tool};
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The identity that signs a program for the machine or simulator only.
@@ -68,7 +68,8 @@ pub async fn assemble(request: &PackageRequest, kind: &App<'_>) -> Result<Made, 
         .iter()
         .filter_map(|library| Some(programs.join(library.file_name()?)))
         .collect();
-    let plist = information_list(kind, name, &request.game.version);
+    let uses = device_uses(&request.project_root);
+    let plist = information_list(kind, name, &request.game.version, &uses);
     let path = information.join("Info.plist");
     virtual_fs::write_file(&path, plist.as_bytes())
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -230,13 +231,22 @@ fn bundle_version(version: &str) -> String {
     }
 }
 
-fn information_list(kind: &App<'_>, name: &str, version: &str) -> String {
+fn information_list(
+    kind: &App<'_>,
+    name: &str,
+    version: &str,
+    uses: &BTreeMap<DeviceUse, String>,
+) -> String {
     let version = bundle_version(version);
     let text = |text: &str| {
         text.replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     };
+    // An app that uses one of these without saying why is ended by the system.
+    let reasons = uses.iter().map(|(used, reason)| match used {
+        DeviceUse::Microphone => ("NSMicrophoneUsageDescription", reason.as_str()),
+    });
     let entries: String = [
         ("CFBundleExecutable", name),
         ("CFBundleIdentifier", kind.identifier),
@@ -245,7 +255,8 @@ fn information_list(kind: &App<'_>, name: &str, version: &str) -> String {
         ("CFBundleShortVersionString", version.as_str()),
         ("CFBundleVersion", version.as_str()),
     ]
-    .iter()
+    .into_iter()
+    .chain(reasons)
     .map(|(key, value)| format!("\t<key>{key}</key>\n\t<string>{}</string>\n", text(value)))
     .collect();
     format!(
@@ -276,7 +287,7 @@ mod tests {
             identifier: &identifier("My Game"),
             information: "",
         };
-        let list = information_list(&app, "My Game", "");
+        let list = information_list(&app, "My Game", "", &BTreeMap::new());
         assert!(
             list.contains("<string>com.pulsar.my-game</string>"),
             "{list}"
@@ -302,8 +313,11 @@ mod tests {
             identifier: "a<b&c",
             information: "",
         };
-        let list = information_list(&app, "game", "1");
+        let uses = BTreeMap::from([(DeviceUse::Microphone, "You & them".to_owned())]);
+        let list = information_list(&app, "game", "1", &uses);
         assert!(list.contains("<string>a&lt;b&amp;c</string>"), "{list}");
+        let asks = "<key>NSMicrophoneUsageDescription</key>\n\t<string>You &amp; them</string>";
+        assert!(list.contains(asks), "{list}");
     }
 
     #[test]
