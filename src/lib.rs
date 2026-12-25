@@ -5,6 +5,9 @@
 //! them: there is no device to find. [`package`] makes a build an `.app`, and a
 //! Run starts the program inside it.
 
+// The settings' text, in the Interface Language (`locales/`).
+rust_i18n::i18n!("locales", fallback = "en");
+
 mod package;
 mod settings;
 
@@ -60,6 +63,8 @@ fn ship(mut shipment: Shipment) -> pulsar_platforms::Shipping {
 }
 
 pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
+    // Text registered in English, translated where shown (`locales/`).
+    pulsar_plugins::translations!(p);
     p.add(pulsar_plugins::PluginIcon {
         origin: p.origin(),
         format: pulsar_plugins::IconFormat::Svg,
