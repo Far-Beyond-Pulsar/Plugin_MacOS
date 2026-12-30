@@ -150,9 +150,9 @@ fn file_name(path: &Path) -> Option<String> {
 
 /// Have `file` name the libraries of the bundle by where it looks for them.
 ///
-/// rustc gives a library the path it was built at as its install name (unless
-/// `-C rpath` is set, which a game's build does not), and a program keeps that
-/// path for each library it loads: on another machine nothing is there.
+/// rustc gives a library the path it was built at as its install name, and a
+/// program keeps that path for each library it loads: on another machine
+/// nothing is there. A build with `-C rpath`, as for macOS, names them right.
 /// `own` is the file's name when it is a library, which renames it too.
 async fn relink(file: &Path, own: Option<&str>, bundled: &BTreeSet<String>) -> Result<(), String> {
     let file = file.to_string_lossy().into_owned();

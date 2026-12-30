@@ -53,6 +53,10 @@ const LAYOUT: bundle::Layout = bundle::Layout {
     information: "Contents",
 };
 
+/// What a game's program and libraries are built with: rustc names a library by the folder it was built in, which only the
+/// machine that built it has. With `rpath` they are named `@rpath/<file>`, and each file looks for them in its own folder.
+const FLAGS: [&str; 2] = ["-Crpath", "-Clink-arg=-Wl,-rpath,@loader_path"];
+
 /// Run the program inside the packaged app.
 fn ship(mut shipment: Shipment) -> pulsar_platforms::Shipping {
     shipment.artifact = shipment.artifact.map(|app| {
@@ -81,7 +85,7 @@ pub fn build(p: &mut pulsar_plugins::PluginBuilder) {
         label: "macOS",
         handles,
         requirements: platform_macos_api::xcode::requirements,
-        build_settings: |_| Ok(BuildSettings::default()),
+        build_settings: |context| BuildSettings::with_rust_flags(context.platform, &FLAGS),
         devices: None,
         prepare: Some(|context| pulsar_platforms::entry::prepare(context, &ENTRY)),
         package: Some(|request| Box::pin(package::package(request))),
