@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use pulsar_platforms::{Requirement, TargetContext, std_target, tool};
+use pulsar_platforms::{Install, Requirement, TargetContext, std_target, tool};
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -31,5 +31,28 @@ pub fn requirements(context: &TargetContext<'_>) -> Vec<Requirement> {
             "Install Xcode from the App Store, then run `xcode-select --install`",
         ),
     };
+    // The command line tools are enough to build for this Mac; other Apple
+    // targets need all of Xcode, which only the App Store installs.
+    let xcode = if xcode.is_missing() && sdk == "macosx" {
+        xcode.with_install(command_line_tools())
+    } else {
+        xcode
+    };
     vec![std_target(context.platform, context.project_root), xcode]
+}
+
+/// Apple's own installer of the command line tools: it opens a window of its
+/// own and carries on there.
+fn command_line_tools() -> Install {
+    Install::new(
+        "Xcode Command Line Tools (continue in the window Apple opens)",
+        "xcode-select --install",
+        0,
+        "Apple's Xcode and SDK licence",
+        |_| {
+            smol::block_on(tool::run_ok("xcode-select", &["--install"], QUERY_TIMEOUT))
+                .map(drop)
+                .map_err(|error| error.to_string())
+        },
+    )
 }
